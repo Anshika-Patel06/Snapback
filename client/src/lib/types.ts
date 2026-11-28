@@ -1,14 +1,23 @@
 export const categories = [
-  "Career",
-  "Shopping",
-  "Travel",
-  "Events",
   "Education",
+  "Internships",
+  "Travel",
+  "Shopping",
+  "Events",
+  "Documents",
+  "Ideas",
+  "Career",
   "Personal",
   "Finance",
   "Other",
 ] as const;
 export type Category = (typeof categories)[number];
+export type PlanStatus =
+  | "unreviewed"
+  | "not-started"
+  | "in-progress"
+  | "completed"
+  | "dismissed";
 export type Memory = {
   id: string;
   title: string;
@@ -28,6 +37,17 @@ export type Memory = {
   kept: boolean;
   snoozedUntil?: string;
   mode: "demo" | "ai";
+  notes?: string;
+  links?: string[];
+  relatedIds?: string[];
+  dismissedRelatedIds?: string[];
+  storyId?: string;
+  storyTitle?: string;
+  storyOrder?: number;
+  storyRelation?: string;
+  planStatus?: PlanStatus;
+  planConfirmed?: boolean;
+  applied?: boolean;
 };
 export type Reminder = {
   id: string;
@@ -35,9 +55,14 @@ export type Reminder = {
   title: string;
   due: string;
   completed: boolean;
+  dismissed?: boolean;
   createdAt: string;
 };
-export type Preferences = { name: string; processing: "ai" | "demo" };
+export type Preferences = {
+  name: string;
+  processing: "ai" | "demo";
+  notifications?: boolean;
+};
 export type AppData = {
   memories: Memory[];
   reminders: Reminder[];
@@ -55,4 +80,4 @@ export type Analysis = Pick<
   | "action"
   | "deadline"
   | "mode"
->;
+> & { links?: string[] };

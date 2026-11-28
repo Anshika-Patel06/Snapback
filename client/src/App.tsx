@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Route, Switch, useLocation } from "wouter";
-import { Toaster } from "sonner";
+import { Toaster, toast } from "sonner";
 import {
   LayoutDashboard,
   Images,
@@ -24,6 +24,11 @@ import {
   Heart,
   Wallet,
   Folder,
+  Waypoints,
+  ListTodo,
+  FileText,
+  Lightbulb,
+  School,
 } from "lucide-react";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -31,6 +36,7 @@ import { MemoryProvider, useMemories } from "./contexts/MemoryContext";
 import Dashboard from "./pages/Dashboard";
 import Library from "./pages/Library";
 import { Reminders, Categories, Settings } from "./pages/Workspace";
+import { Plans, Stories } from "./pages/Archaeology";
 import NotFound from "./pages/NotFound";
 import { UploadModal } from "./components/UploadModal";
 import { MemoryModal } from "./components/MemoryModal";
@@ -41,26 +47,33 @@ import { categories, type Memory } from "./lib/types";
 const navItems = [
   { path: "/", label: "Overview", icon: LayoutDashboard },
   { path: "/memories", label: "All screenshots", icon: Images },
-  { path: "/reminders", label: "Smart reminders", icon: Bell },
-  { path: "/forgotten", label: "Forgotten memories", icon: History },
+  { path: "/stories", label: "Connected stories", icon: Waypoints },
+  { path: "/plans", label: "Forgotten plans", icon: ListTodo },
+  { path: "/reminders", label: "Screenshot reminders", icon: Bell },
+  { path: "/forgotten", label: "Forgotten screenshots", icon: History },
   { path: "/categories", label: "Categories", icon: FolderOpen },
 ];
-const categoryIcons = [
-  Briefcase,
-  ShoppingBag,
-  Plane,
-  CalendarDays,
-  GraduationCap,
-  Heart,
-  Wallet,
-  Folder,
-];
+const categoryIcon = (category: (typeof categories)[number]) =>
+  ({
+    Education: School,
+    Internships: Briefcase,
+    Travel: Plane,
+    Shopping: ShoppingBag,
+    Events: CalendarDays,
+    Documents: FileText,
+    Ideas: Lightbulb,
+    Career: Briefcase,
+    Personal: Heart,
+    Finance: Wallet,
+    Other: Folder,
+  })[category];
 function Brand() {
   return (
     <div className="brand">
-      <img src="/snapback-logo.svg" alt="" />
-      <span>
-        snapback<span className="brand-ai">ai</span>
+      <img src="/archaeologist-logo.svg" alt="" />
+      <span className="brand-name">
+        <strong>Screenshot</strong>
+        <em>Archaeologist</em>
       </span>
     </div>
   );
@@ -78,15 +91,25 @@ function AppShell() {
   const [mobile, setMobile] = useState(false);
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
+  const notified = useRef(new Set<string>());
   const memory = data.memories.find(m => m.id === opened);
   const forgotten = data.memories.filter(m => isForgotten(m)).length;
-  const active = data.reminders.filter(r => !r.completed).length;
+  const active = data.reminders.filter(
+    r => !r.completed && !r.dismissed
+  ).length;
+  const unreviewedPlans = data.memories.filter(
+    m => (m.planStatus || "unreviewed") === "unreviewed"
+  ).length;
   const routeTitle =
     path === "/search"
       ? "Search memories"
       : path === "/settings"
         ? "Your workspace"
-        : navItems.find(n => n.path === path)?.label || "Your memories";
+        : path === "/stories"
+          ? "Connected stories"
+          : path === "/plans"
+            ? "Forgotten plans"
+            : navItems.find(n => n.path === path)?.label || "Your memories";
   useEffect(() => {
     setMobile(false);
   }, [path]);
@@ -100,6 +123,73 @@ function AppShell() {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, []);
+  useEffect(() => {
+    if (!ready) return;
+    const deliver = () => {
+      const now = Date.now();
+      for (const reminder of data.reminders) {
+        const due = new Date(reminder.due).getTime();
+        if (
+          reminder.completed ||
+          reminder.dismissed ||
+          !Number.isFinite(due) ||
+          due > now
+        )
+          continue;
+        const key = `archaeologist-reminder:${reminder.id}:${reminder.due}`;
+        if (notified.current.has(key)) continue;
+        try {
+          if (sessionStorage.getItem(key)) {
+            notified.current.add(key);
+            continue;
+          }
+        } catch {
+          /* In-memory duplicate prevention still works. */
+        }
+        try {
+          if (
+            data.preferences.notifications &&
+            "Notification" in window &&
+            Notification.permission === "granted"
+          ) {
+            const notification = new Notification(reminder.title, {
+              body: `Due reminder · ${data.memories.find(m => m.id === reminder.memoryId)?.title || "Open your screenshot reminders"}`,
+              tag: key,
+            });
+            notification.onclick = () => {
+              window.focus();
+              navigate("/reminders");
+              notification.close();
+            };
+          } else {
+            toast.info(`Reminder due: ${reminder.title}`, {
+              description:
+                "This in-app notice only appears while Screenshot Archaeologist is open.",
+            });
+          }
+        } catch {
+          toast.info(`Reminder due: ${reminder.title}`, {
+            description: "See the in-app reminders list.",
+          });
+        }
+        notified.current.add(key);
+        try {
+          sessionStorage.setItem(key, "1");
+        } catch {
+          /* Restricted storage does not prevent in-app reminders. */
+        }
+      }
+    };
+    deliver();
+    const timer = window.setInterval(deliver, 30000);
+    return () => window.clearInterval(timer);
+  }, [
+    data.reminders,
+    data.memories,
+    data.preferences.notifications,
+    ready,
+    navigate,
+  ]);
   function open(m: Memory) {
     patchMemory(m.id, { lastViewed: new Date().toISOString() });
     setOpened(m.id);
@@ -137,7 +227,7 @@ function AppShell() {
         <button
           className="brand-button"
           onClick={() => navigate("/")}
-          aria-label="SnapBack AI dashboard"
+          aria-label="Screenshot Archaeologist dashboard"
         >
           <Brand />
         </button>
@@ -171,8 +261,8 @@ function AppShell() {
         <div className="sidebar-divider" />
         <div className="nav-group-title">A PLACE FOR EVERYTHING</div>
         <nav className="category-nav">
-          {categories.slice(0, 6).map((c, i) => {
-            const Icon = categoryIcons[i];
+          {categories.slice(0, 8).map(c => {
+            const Icon = categoryIcon(c);
             return (
               <button
                 key={c}
@@ -272,7 +362,7 @@ function AppShell() {
             </span>
             <button
               className="notification-button icon-button"
-              aria-label={`${active} active reminders`}
+              aria-label={`${active} active reminders, ${unreviewedPlans} plans to review`}
               onClick={() => navigate("/reminders")}
             >
               <Bell size={19} />
@@ -298,11 +388,21 @@ function AppShell() {
             <Route path="/forgotten">
               <Library mode="forgotten" {...actions} onDelete={setDeleting} />
             </Route>
+            <Route path="/stories">
+              <Stories {...actions} />
+            </Route>
+            <Route path="/plans">
+              <Plans {...actions} />
+            </Route>
             <Route path="/search">
               <Library mode="search" {...actions} onDelete={setDeleting} />
             </Route>
             <Route path="/reminders">
-              <Reminders onCreate={() => remind()} onEdit={setDraft} />
+              <Reminders
+                onCreate={() => remind()}
+                onEdit={setDraft}
+                onOpen={open}
+              />
             </Route>
             <Route path="/categories">
               <Categories />
@@ -321,6 +421,7 @@ function AppShell() {
           key={memory.id}
           memory={memory}
           onClose={() => setOpened(null)}
+          onOpen={open}
           onRemind={m => {
             setOpened(null);
             remind(m);
@@ -372,8 +473,8 @@ function AppShell() {
         <AppModal
           open
           onClose={() => setHelp(false)}
-          title="A little guide to SnapBack"
-          description="Your screenshots remember what you forget."
+          title="A little guide to Screenshot Archaeologist"
+          description="Recover the memory. Understand the intention. Complete the action."
         >
           <div className="help-guide">
             <section>
@@ -403,8 +504,10 @@ function AppShell() {
                 <h3>Take a little next step</h3>
                 <p>
                   Create a reminder, choose a date, and confirm it. Reminders
-                  are in-app only. Check Forgotten Memories for screenshots
-                  untouched for seven days.
+                  are in-app by default. Opt into supported browser
+                  notifications in Settings; the app must stay open. Check
+                  Forgotten Screenshots for candidates untouched for seven days,
+                  and confirm plan states yourself.
                 </p>
               </div>
             </section>
@@ -413,9 +516,9 @@ function AppShell() {
               <div>
                 <h3>Find it when you need it</h3>
                 <p>
-                  Search by keywords or everyday phrases. Your workspace is
-                  stored in this browser—export it from Settings before clearing
-                  browser data.
+                  Search by keywords, synonyms, and saved-date phrases—not
+                  semantic AI. Your workspace is stored in this browser—export
+                  it from Settings before clearing browser data.
                 </p>
               </div>
             </section>

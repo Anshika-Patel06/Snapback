@@ -24,6 +24,15 @@ export function MemoryCard({
   onOpen: (m: Memory) => void;
   onRemind: (m: Memory) => void;
 }) {
+  const status =
+    memory.planStatus || (memory.completed ? "completed" : "unreviewed");
+  const labels = {
+    unreviewed: "Needs review",
+    "not-started": "Not started",
+    "in-progress": "In progress",
+    completed: "Completed",
+    dismissed: "Dismissed",
+  };
   return (
     <article className="memory-card">
       <button
@@ -56,6 +65,20 @@ export function MemoryCard({
           {memory.title}
         </button>
         <p>{memory.summary}</p>
+        <div className="card-context-status">
+          {memory.mode === "demo" && (
+            <span className="demo-state-label">Demo sample</span>
+          )}
+          <span className={`plan-status status-${status}`}>
+            {labels[status]}
+          </span>
+          {memory.applied && (
+            <span className="applied-note">
+              <CheckCircle2 size={12} />
+              Marked applied
+            </span>
+          )}
+        </div>
         <div className="memory-reason">
           <Sparkles size={13} />
           <span>

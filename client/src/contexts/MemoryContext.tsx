@@ -8,6 +8,11 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { makeDemoData } from "@/lib/demo";
+import { extractSafeLinks } from "@/lib/memory-utils";
+import {
+  connectScreenshots,
+  disconnectScreenshot,
+} from "@/lib/archaeology-utils";
 import type { AppData, Memory, Reminder } from "@/lib/types";
 
 function database(): Promise<IDBDatabase> {
@@ -27,6 +32,34 @@ export async function loadData(): Promise<AppData | undefined> {
     req.onerror = () => reject(req.error);
     tx.oncomplete = () => db.close();
   });
+}
+export function migrateAppData(data: AppData): AppData {
+  return {
+    ...data,
+    preferences: {
+      ...data.preferences,
+      notifications: data.preferences.notifications ?? false,
+    },
+    memories: data.memories.map(memory => ({
+      ...memory,
+      notes: memory.notes ?? "",
+      links: Array.isArray(memory.links)
+        ? memory.links
+        : extractSafeLinks(memory.extractedText || ""),
+      relatedIds: Array.isArray(memory.relatedIds) ? memory.relatedIds : [],
+      dismissedRelatedIds: Array.isArray(memory.dismissedRelatedIds)
+        ? memory.dismissedRelatedIds
+        : [],
+      planStatus:
+        memory.planStatus ?? (memory.completed ? "completed" : "unreviewed"),
+      planConfirmed: memory.planConfirmed ?? Boolean(memory.completed),
+      applied: memory.applied ?? false,
+    })),
+    reminders: data.reminders.map(reminder => ({
+      ...reminder,
+      dismissed: reminder.dismissed ?? false,
+    })),
+  };
 }
 export async function saveData(data: AppData): Promise<void> {
   const db = await database();
@@ -54,6 +87,8 @@ type Store = {
   storageError: boolean;
   update: (fn: (data: AppData) => AppData) => void;
   patchMemory: (id: string, patch: Partial<Memory>) => void;
+  connectMemories: (firstId: string, secondId: string) => void;
+  disconnectMemories: (firstId: string, secondId: string) => void;
   removeMemory: (id: string) => void;
   addMemories: (items: Memory[]) => void;
   saveReminder: (reminder: Reminder) => void;
@@ -78,10 +113,17 @@ export function MemoryProvider({ children }: { children: ReactNode }) {
           Array.isArray(stored.memories) &&
           Array.isArray(stored.reminders)
         ) {
-          current.current = stored;
-          setData(stored);
+          const migrated = migrateAppData(stored);
+          current.current = migrated;
+          setData(migrated);
+          queue.current = queue.current
+            .then(() => saveData(migrated))
+            .catch(() => setStorageError(true));
         } else {
-          saveData(current.current).catch(() => setStorageError(true));
+          const initial = current.current;
+          queue.current = queue.current
+            .then(() => saveData(initial))
+            .catch(() => setStorageError(true));
         }
       })
       .catch(() => {
@@ -119,10 +161,34 @@ export function MemoryProvider({ children }: { children: ReactNode }) {
       memories: d.memories.map(m => (m.id === id ? { ...m, ...patch } : m)),
     }));
   }
+  function connectMemories(firstId: string, secondId: string) {
+    update(d => ({
+      ...d,
+      memories: connectScreenshots(
+        d.memories,
+        firstId,
+        secondId,
+        `story-${crypto.randomUUID()}`
+      ),
+    }));
+  }
+  function disconnectMemories(firstId: string, secondId: string) {
+    update(d => ({
+      ...d,
+      memories: disconnectScreenshot(d.memories, firstId, secondId),
+    }));
+  }
   function removeMemory(id: string) {
     update(d => ({
       ...d,
-      memories: d.memories.filter(m => m.id !== id),
+      memories: d.memories
+        .filter(m => m.id !== id)
+        .map(m => ({
+          ...m,
+          relatedIds: (m.relatedIds ?? []).filter(
+            relatedId => relatedId !== id
+          ),
+        })),
       reminders: d.reminders.filter(r => r.memoryId !== id),
     }));
     toast.success("Screenshot and its reminders deleted");
@@ -151,6 +217,8 @@ export function MemoryProvider({ children }: { children: ReactNode }) {
         storageError,
         update,
         patchMemory,
+        connectMemories,
+        disconnectMemories,
         removeMemory,
         addMemories,
         saveReminder,

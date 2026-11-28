@@ -8,6 +8,42 @@ export function MemoryVisual({
   compact?: boolean;
 }) {
   const v = memory.visual;
+  const evidenceIds = [
+    "demo-career-eligibility",
+    "demo-career-instructions",
+    "demo-career-update",
+    "demo-scholarship",
+    "demo-laptop",
+    "demo-document",
+  ];
+  if (memory.mode === "demo" && evidenceIds.includes(memory.id)) {
+    return (
+      <div
+        className={`memory-visual evidence-preview evidence-${memory.category.toLowerCase()} ${compact ? "compact" : ""}`}
+      >
+        <div className="evidence-kicker">
+          SYNTHETIC DEMO EVIDENCE <span>↗</span>
+        </div>
+        <span className="evidence-kind">
+          {memory.storyRelation || memory.category}
+        </span>
+        <h3>{memory.title}</h3>
+        <div className="evidence-lines">
+          {memory.details.slice(0, 3).map((detail, index) => (
+            <p key={index}>
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              {detail}
+            </p>
+          ))}
+        </div>
+        <small>
+          {memory.storyId
+            ? "Fictional opportunity · no application sent"
+            : "Illustrative note · not a verified listing"}
+        </small>
+      </div>
+    );
+  }
   if (!v)
     return (
       <div className="memory-visual uploaded">

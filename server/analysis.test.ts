@@ -133,6 +133,9 @@ describe("analysis input and output validation", () => {
     ).toEqual(result);
     expect(() => validateAnalysis({ ...result, category: "Health" })).toThrow();
     expect(() => validateAnalysis({ ...result, unexpected: true })).toThrow();
+    expect(validateAnalysis({ ...result, category: "Internships" }).category).toBe("Internships");
+    expect(validateAnalysis({ ...result, category: "Documents" }).category).toBe("Documents");
+    expect(validateAnalysis({ ...result, category: "Ideas" }).category).toBe("Ideas");
     expect(() => parseAnalysisContent("not json")).toThrow();
   });
 

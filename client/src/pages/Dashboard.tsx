@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useLocation } from "wouter";
 import {
   Images,
@@ -13,6 +14,8 @@ import {
   Briefcase,
   Code2,
   Circle,
+  Search,
+  Waypoints,
 } from "lucide-react";
 import { useMemories } from "@/contexts/MemoryContext";
 import { MemoryCard, CategoryBadge } from "@/components/MemoryCard";
@@ -25,21 +28,70 @@ export type PageActions = {
   onOpen: (m: Memory) => void;
   onRemind: (m?: Memory) => void;
 };
+function isConfirmedActivePlan(memory: Memory) {
+  return (
+    memory.planConfirmed === true &&
+    (memory.planStatus === "not-started" ||
+      memory.planStatus === "in-progress") &&
+    !memory.completed
+  );
+}
 export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
   const { data, saveReminder } = useMemories();
   const [, navigate] = useLocation();
+  const [searchTerm, setSearchTerm] = useState("");
   const active = data.reminders
-    .filter(r => !r.completed)
+    .filter(r => !r.completed && !r.dismissed)
     .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
   const forgotten = data.memories.filter(m => isForgotten(m));
-  const deadlines = data.memories.filter(
+  const activePlans = data.memories.filter(isConfirmedActivePlan);
+  const deadlines = activePlans.filter(
     m =>
-      !m.completed &&
       m.deadline &&
       new Date(m.deadline).getTime() >= Date.now() &&
       new Date(m.deadline).getTime() < Date.now() + 7 * 86400000
   );
-  const waiting = data.memories.filter(m => !m.completed);
+  const recentMemories = [...data.memories].sort((a, b) => {
+    const savedA = new Date(a.savedAt).getTime();
+    const savedB = new Date(b.savedAt).getTime();
+    return (
+      (Number.isFinite(savedB) ? savedB : 0) -
+      (Number.isFinite(savedA) ? savedA : 0)
+    );
+  });
+  const storyGroups = (() => {
+    const grouped = new Map<string, Memory[]>();
+    for (const memory of data.memories) {
+      if (!memory.storyId) continue;
+      const members = grouped.get(memory.storyId) || [];
+      members.push(memory);
+      grouped.set(memory.storyId, members);
+    }
+    return [...grouped.entries()]
+      .map(([id, memories]) => {
+        const ordered = [...memories].sort(
+          (a, b) =>
+            (a.storyOrder || 0) - (b.storyOrder || 0) ||
+            a.savedAt.localeCompare(b.savedAt)
+        );
+        const savedTimes = ordered
+          .map(memory => new Date(memory.savedAt).getTime())
+          .filter(Number.isFinite);
+        return {
+          id,
+          title:
+            ordered.find(memory => memory.storyTitle)?.storyTitle ||
+            "Connected screenshot story",
+          memories: ordered,
+          newestSavedAt: savedTimes.length ? Math.max(...savedTimes) : 0,
+        };
+      })
+      .filter(group => group.memories.length > 1)
+      .sort((a, b) => b.newestSavedAt - a.newestSavedAt);
+  })();
+  const storyTeaser =
+    storyGroups.find(group => group.memories.every(m => m.mode === "demo")) ||
+    storyGroups[0];
   const stats = [
     {
       label: "Screenshots saved",
@@ -85,7 +137,7 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
             Good morning, {data.preferences.name}
             <span className="welcome-period">.</span>
           </h1>
-          <p>Your screenshots remember what you forget.</p>
+          <p>Your saved screenshots, with context you can review.</p>
         </div>
         <button className="button primary upload-button" onClick={onUpload}>
           <Plus size={18} />
@@ -95,16 +147,17 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
       <section className="welcome-banner">
         <div>
           <span className="banner-tag">
-            <Sparkles size={13} /> YOUR SECOND BRAIN, JUST A LITTLE LIGHTER
+            <Sparkles size={13} /> SCREENSHOT ARCHAEOLOGIST
           </span>
           <h2>
-            You saved the screenshot.
-            <br />
-            We’ll help you save the thought.
+            Recover the memory. Understand the intention. Complete the action.
           </h2>
-          <p>Turn “I’ll come back to this” into something you actually do.</p>
-          <button onClick={onUpload}>
-            Recover your next memory <ArrowRight size={16} />
+          <p>
+            Search saved screenshots, review connected stories, and choose which
+            next steps are yours.
+          </p>
+          <button onClick={() => navigate("/search")}>
+            Search your memories <ArrowRight size={16} />
           </button>
         </div>
         <div className="banner-memory-stack" aria-hidden="true">
@@ -131,6 +184,45 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
             A thought worth keeping.
           </div>
           <span className="banner-spark">+</span>
+        </div>
+      </section>
+      <section
+        className="dashboard-search"
+        aria-label="Search saved screenshots"
+      >
+        <form
+          className="dashboard-search-form"
+          onSubmit={event => {
+            event.preventDefault();
+            navigate(`/search?q=${encodeURIComponent(searchTerm.trim())}`);
+          }}
+        >
+          <label className="sr-only" htmlFor="dashboard-memory-search">
+            Search by the phrase you remember
+          </label>
+          <Search size={20} aria-hidden="true" />
+          <input
+            id="dashboard-memory-search"
+            value={searchTerm}
+            onChange={event => setSearchTerm(event.target.value)}
+            placeholder="What did you save for that internship, cafe, or trip?"
+          />
+          <button className="button primary" type="submit">
+            Search
+          </button>
+        </form>
+        <p className="dashboard-search-note">
+          Everyday phrases work through practical keywords and synonyms—not
+          semantic AI.
+        </p>
+        <div className="dashboard-shortcuts">
+          <button onClick={() => navigate("/stories")}>
+            <Waypoints size={16} /> Connected stories <ArrowUpRight size={14} />
+          </button>
+          <button onClick={() => navigate("/forgotten")}>
+            <History size={16} /> Candidates for review{" "}
+            <ArrowUpRight size={14} />
+          </button>
         </div>
       </section>
       <section className="stats-row">
@@ -170,7 +262,7 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
             </div>
             {data.memories.length ? (
               <div className="recent-grid">
-                {data.memories.slice(0, 3).map(m => (
+                {recentMemories.slice(0, 3).map(m => (
                   <MemoryCard
                     key={m.id}
                     memory={m}
@@ -187,6 +279,50 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
                 <button className="button primary" onClick={onUpload}>
                   Upload screenshot
                 </button>
+              </div>
+            )}
+          </section>
+          <section className="dashboard-stories">
+            <div className="section-heading">
+              <div>
+                <h2>
+                  <Waypoints size={19} /> Connected stories
+                </h2>
+                <p>
+                  Only screenshots already grouped in your library appear here.
+                </p>
+              </div>
+              <button
+                className="view-link"
+                onClick={() => navigate("/stories")}
+              >
+                All stories <ArrowUpRight size={15} />
+              </button>
+            </div>
+            {storyTeaser ? (
+              <button
+                className="dashboard-story-teaser"
+                onClick={() => navigate("/stories")}
+              >
+                <span className="story-overline">
+                  <Waypoints size={14} />
+                  {storyTeaser.memories.length} linked screenshots
+                </span>
+                <strong>{storyTeaser.title}</strong>
+                <span>
+                  {storyTeaser.memories.map(memory => memory.title).join(" · ")}
+                </span>
+                <span className="view-link">
+                  {storyTeaser.memories.every(memory => memory.mode === "demo")
+                    ? "Explore the demo journey"
+                    : "Explore this connected story"}
+                  <ArrowUpRight size={14} />
+                </span>
+              </button>
+            ) : (
+              <div className="small-empty">
+                No connected screenshot stories yet. You can connect saved items
+                in Stories.
               </div>
             )}
           </section>
@@ -222,8 +358,8 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
                       <CategoryBadge category={m.category} />
                       <h3>{m.title}</h3>
                       <span>
-                        Saved {daysAgo(m.savedAt)} days ago · Still on your
-                        mind?
+                        Saved {daysAgo(m.savedAt)} days ago · A candidate for
+                        your review
                       </span>
                     </div>
                     <ArrowUpRight size={16} />
@@ -233,7 +369,7 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
             ) : (
               <div className="small-empty">
                 <Check size={18} />
-                You’re all caught up. No forgotten memories here.
+                No memories are currently candidates for review.
               </div>
             )}
           </section>
@@ -315,7 +451,10 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
               “Why did I<br />
               save this?”
             </h3>
-            <p>We connect the dots, so you can remember the reason.</p>
+            <p>
+              Bring a saved screenshot back into view and decide what it means
+              to you.
+            </p>
             <button
               onClick={() =>
                 data.memories.length ? onOpen(data.memories[0]) : onUpload()
@@ -336,8 +475,10 @@ export default function Dashboard({ onUpload, onOpen, onRemind }: PageActions) {
               <Images size={18} />
             </span>
             <div>
-              <strong>{waiting.length} memories waiting for action</strong>
-              <span>A small step could make them useful.</span>
+              <strong>{activePlans.length} confirmed plans to act on</strong>
+              <span>
+                Only plans marked not started or in progress are counted.
+              </span>
             </div>
             <ArrowUpRight size={16} />
           </button>

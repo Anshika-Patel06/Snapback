@@ -12,6 +12,7 @@ import { toast } from "sonner";
 import { AppModal } from "./AppModal";
 import { useMemories } from "@/contexts/MemoryContext";
 import { demoAnalysis } from "@/lib/demo";
+import { extractSafeLinks } from "@/lib/memory-utils";
 import type { Analysis, Memory } from "@/lib/types";
 
 type Pending = { id: string; name: string; image: string };
@@ -179,6 +180,13 @@ export function UploadModal({
         const now = new Date().toISOString();
         const recovered: Memory = {
           ...analysis,
+          links: extractSafeLinks(analysis.extractedText),
+          notes: "",
+          relatedIds: [],
+          dismissedRelatedIds: [],
+          planStatus: "unreviewed",
+          planConfirmed: false,
+          applied: false,
           id: crypto.randomUUID(),
           image: item.image,
           savedAt: now,

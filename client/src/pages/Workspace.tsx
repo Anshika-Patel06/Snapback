@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import {
   Bell,
@@ -22,30 +22,77 @@ import {
   RotateCcw,
   Check,
   ShieldCheck,
+  BellOff,
+  FileText,
+  Lightbulb,
 } from "lucide-react";
 import { toast } from "sonner";
 import { useMemories } from "@/contexts/MemoryContext";
 import { dateLabel } from "@/lib/memory-utils";
-import { categories, type Reminder } from "@/lib/types";
+import {
+  categories,
+  type Category,
+  type Memory,
+  type Reminder,
+} from "@/lib/types";
 import { AppModal } from "@/components/AppModal";
 import type { ReminderDraft } from "@/components/ReminderModal";
+import { MemoryVisual } from "@/components/MemoryVisual";
+
+type ReminderFilter =
+  | "upcoming"
+  | "overdue"
+  | "dismissed"
+  | "completed"
+  | "all";
+
+const reminderFilters: { key: ReminderFilter; label: string }[] = [
+  { key: "upcoming", label: "Upcoming" },
+  { key: "overdue", label: "Overdue" },
+  { key: "dismissed", label: "Dismissed" },
+  { key: "completed", label: "Completed" },
+  { key: "all", label: "All reminders" },
+];
+
+function matchesReminderFilter(
+  reminder: Reminder,
+  filter: ReminderFilter,
+  now: number
+) {
+  const due = new Date(reminder.due).getTime();
+  switch (filter) {
+    case "upcoming":
+      return !reminder.completed && !reminder.dismissed && due >= now;
+    case "overdue":
+      return !reminder.completed && !reminder.dismissed && due < now;
+    case "dismissed":
+      return Boolean(reminder.dismissed) && !reminder.completed;
+    case "completed":
+      return reminder.completed;
+    case "all":
+      return true;
+  }
+}
+
 export function Reminders({
   onCreate,
   onEdit,
+  onOpen,
 }: {
   onCreate: () => void;
   onEdit: (draft: ReminderDraft) => void;
+  onOpen?: (memory: Memory) => void;
 }) {
   const { data, saveReminder, removeReminder } = useMemories();
-  const [filter, setFilter] = useState("upcoming");
+  const [filter, setFilter] = useState<ReminderFilter>("upcoming");
   const [deleting, setDeleting] = useState<Reminder | null>(null);
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const reminders = data.reminders
-    .filter(
-      r =>
-        filter === "all" ||
-        (filter === "completed" && r.completed) ||
-        (filter === "upcoming" && !r.completed)
-    )
+    .filter(r => matchesReminderFilter(r, filter, now))
     .sort((a, b) => new Date(a.due).getTime() - new Date(b.due).getTime());
   return (
     <div className="page-enter">
@@ -53,7 +100,7 @@ export function Reminders({
         <div>
           <div className="eyebrow">LITTLE NUDGES. LESS MENTAL CLUTTER.</div>
           <h1>
-            Smart reminders<span className="welcome-period">.</span>
+            Screenshot reminders<span className="welcome-period">.</span>
           </h1>
           <p>Give your next step a time and a place.</p>
         </div>
@@ -65,31 +112,25 @@ export function Reminders({
       <div className="reminder-info">
         <ShieldCheck size={18} />
         <span>
-          Always confirmed by you. Reminders live here in the app; no background
-          push or email notifications.
+          Always confirmed by you. Optional browser alerts work only while this
+          app is open; it checks about every 30 seconds. If unsupported or
+          denied, reminders stay in-app. No push or email, and nothing is
+          delivered while the browser is closed.
         </span>
       </div>
       <div className="library-toolbar">
         <div className="filter-tabs">
-          {["upcoming", "completed", "all"].map(f => (
+          {reminderFilters.map(({ key, label }) => (
             <button
-              key={f}
-              className={filter === f ? "active" : ""}
-              onClick={() => setFilter(f)}
+              key={key}
+              className={filter === key ? "active" : ""}
+              onClick={() => setFilter(key)}
             >
-              {f === "upcoming"
-                ? "Upcoming"
-                : f === "completed"
-                  ? "Completed"
-                  : "All reminders"}
+              {label}
               <span>
                 {
-                  data.reminders.filter(
-                    r =>
-                      f === "all" ||
-                      (f === "completed" && r.completed) ||
-                      (f === "upcoming" && !r.completed)
-                  ).length
+                  data.reminders.filter(r => matchesReminderFilter(r, key, now))
+                    .length
                 }
               </span>
             </button>
@@ -100,14 +141,19 @@ export function Reminders({
         <div className="full-reminder-list">
           {reminders.map(r => {
             const m = data.memories.find(m => m.id === r.memoryId);
-            const past = new Date(r.due).getTime() < Date.now();
+            const past = new Date(r.due).getTime() < now;
+            const overdue = past && !r.completed && !r.dismissed;
             return (
               <article key={r.id} className={r.completed ? "is-completed" : ""}>
                 <button
                   className="complete-circle"
                   aria-label={`${r.completed ? "Reopen" : "Complete"} ${r.title}`}
                   onClick={() => {
-                    saveReminder({ ...r, completed: !r.completed });
+                    saveReminder({
+                      ...r,
+                      completed: !r.completed,
+                      dismissed: false,
+                    });
                     toast.success(
                       r.completed ? "Reminder reopened" : "Reminder completed"
                     );
@@ -121,18 +167,83 @@ export function Reminders({
                 </button>
                 <div>
                   <h3>{r.title}</h3>
-                  <p>{m?.title || "Your personal reminder"}</p>
-                  <span className={past && !r.completed ? "overdue" : ""}>
+                  {m && onOpen ? (
+                    <button
+                      type="button"
+                      aria-label={`Open original screenshot: ${m.title}`}
+                      onClick={() => onOpen(m)}
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: 9,
+                        marginTop: 6,
+                        padding: 0,
+                        border: 0,
+                        background: "transparent",
+                        color: "inherit",
+                        textAlign: "left",
+                        font: "inherit",
+                        cursor: "pointer",
+                        maxWidth: "100%",
+                      }}
+                    >
+                      <span
+                        aria-hidden="true"
+                        style={{
+                          display: "block",
+                          width: 42,
+                          height: 42,
+                          flex: "0 0 42px",
+                          overflow: "hidden",
+                          borderRadius: 6,
+                        }}
+                      >
+                        <MemoryVisual memory={m} compact />
+                      </span>
+                      <span>{m.title}</span>
+                      <ArrowUpRight size={13} />
+                    </button>
+                  ) : (
+                    <p>{m?.title || "Your personal reminder"}</p>
+                  )}
+                  <span className={overdue ? "overdue" : ""}>
                     <CalendarDays size={13} />
                     {dateLabel(r.due, true)}
-                    {past && !r.completed && " · Past due"}
+                    {overdue && " · Past due"}
                   </span>
                 </div>
                 <span
                   className={`reminder-status ${r.completed ? "done" : ""}`}
                 >
-                  {r.completed ? "Completed" : "Confirmed"}
+                  {r.completed
+                    ? "Completed"
+                    : r.dismissed
+                      ? "Dismissed"
+                      : overdue
+                        ? "Overdue"
+                        : "Confirmed"}
                 </span>
+                {!r.completed && (
+                  <button
+                    className="icon-button"
+                    aria-label={`${r.dismissed ? "Restore" : "Dismiss"} ${r.title}`}
+                    title={
+                      r.dismissed ? "Restore reminder" : "Dismiss reminder"
+                    }
+                    onClick={() => {
+                      saveReminder({ ...r, dismissed: !r.dismissed });
+                      toast.success(
+                        r.dismissed ? "Reminder restored" : "Reminder dismissed"
+                      );
+                    }}
+                  >
+                    {r.dismissed ? (
+                      <RotateCcw size={16} />
+                    ) : (
+                      <BellOff size={16} />
+                    )}
+                  </button>
+                )}
                 <button
                   className="icon-button"
                   aria-label={`Edit ${r.title}`}
@@ -159,12 +270,18 @@ export function Reminders({
           <h3>
             {filter === "completed"
               ? "Good things take small steps."
-              : "A little room to breathe."}
+              : filter === "dismissed"
+                ? "Nothing set aside."
+                : filter === "overdue"
+                  ? "Nothing is overdue."
+                  : "A little room to breathe."}
           </h3>
           <p>
             {filter === "completed"
               ? "Completed reminders will appear here."
-              : "No reminders in this view. Create one when you need a nudge."}
+              : filter === "dismissed"
+                ? "Dismissed reminders stay saved here until you restore or complete them."
+                : "No reminders in this view. Create one when you need a nudge."}
           </p>
           <button className="button primary" onClick={onCreate}>
             Create reminder
@@ -203,16 +320,34 @@ export function Reminders({
     </div>
   );
 }
-const categoryIcons = [
-  Briefcase,
-  ShoppingBag,
-  Plane,
-  CalendarDays,
-  GraduationCap,
-  Heart,
-  Wallet,
-  Folder,
-];
+const categoryDetails: Record<
+  Category,
+  { icon: typeof Briefcase; note: string }
+> = {
+  Education: {
+    icon: GraduationCap,
+    note: "Courses, learning paths, and things to study.",
+  },
+  Internships: {
+    icon: Briefcase,
+    note: "Opportunities and applications to follow up.",
+  },
+  Travel: { icon: Plane, note: "Places to go. Moments to make." },
+  Shopping: {
+    icon: ShoppingBag,
+    note: "Good finds, products, and ideas for later.",
+  },
+  Events: { icon: CalendarDays, note: "Things worth showing up for." },
+  Documents: {
+    icon: FileText,
+    note: "Reference material worth keeping close.",
+  },
+  Ideas: { icon: Lightbulb, note: "Possibilities worth coming back to." },
+  Career: { icon: Briefcase, note: "Next chapters and moves in your career." },
+  Personal: { icon: Heart, note: "The little things, just for you." },
+  Finance: { icon: Wallet, note: "A clearer picture of your money." },
+  Other: { icon: Folder, note: "A home for everything else." },
+};
 export function Categories() {
   const { data } = useMemories();
   const [, navigate] = useLocation();
@@ -228,8 +363,8 @@ export function Categories() {
         </div>
       </div>
       <div className="categories-grid">
-        {categories.map((c, i) => {
-          const Icon = categoryIcons[i];
+        {categories.map(c => {
+          const { icon: Icon, note } = categoryDetails[c];
           const count = data.memories.filter(m => m.category === c).length;
           return (
             <button
@@ -245,20 +380,7 @@ export function Categories() {
               <p>
                 {count} {count === 1 ? "memory" : "memories"}
               </p>
-              <span className="category-tile-note">
-                {
-                  [
-                    "Next chapters in your career.",
-                    "Good finds for later.",
-                    "Places to go. Moments to make.",
-                    "Things worth showing up for.",
-                    "Keep your curiosity going.",
-                    "The little things, just for you.",
-                    "A clearer picture of your money.",
-                    "A home for everything else.",
-                  ][i]
-                }
-              </span>
+              <span className="category-tile-note">{note}</span>
             </button>
           );
         })}
@@ -279,6 +401,120 @@ export function Settings() {
   const [confirmation, setConfirmation] = useState<"reset" | "clear" | null>(
     null
   );
+  const notificationApiAvailable =
+    typeof window !== "undefined" && "Notification" in window;
+  const secureContext = typeof window !== "undefined" && window.isSecureContext;
+  const notificationPermission = notificationApiAvailable
+    ? Notification.permission
+    : undefined;
+  const notificationsEnabled = Boolean(
+    data.preferences.notifications &&
+      notificationApiAvailable &&
+      secureContext &&
+      notificationPermission === "granted"
+  );
+
+  useEffect(() => {
+    if (
+      data.preferences.notifications &&
+      (!notificationApiAvailable ||
+        !secureContext ||
+        notificationPermission !== "granted")
+    ) {
+      update(d => ({
+        ...d,
+        preferences: { ...d.preferences, notifications: false },
+      }));
+    }
+  }, [
+    data.preferences.notifications,
+    notificationApiAvailable,
+    notificationPermission,
+    secureContext,
+    update,
+  ]);
+
+  function saveNotificationPreference(enabled: boolean) {
+    update(d => ({
+      ...d,
+      preferences: { ...d.preferences, notifications: enabled },
+    }));
+  }
+
+  async function enableBrowserNotifications() {
+    if (!notificationApiAvailable) {
+      toast.error(
+        "This browser does not support browser notifications. Reminders remain in the app."
+      );
+      return;
+    }
+    if (!secureContext) {
+      toast.error(
+        "Browser notifications require a secure connection. Reminders remain in the app."
+      );
+      return;
+    }
+    if (Notification.permission === "denied") {
+      saveNotificationPreference(false);
+      toast.error(
+        "Permission is denied in browser settings. Reminders remain in the app."
+      );
+      return;
+    }
+    if (Notification.permission === "granted") {
+      saveNotificationPreference(true);
+      toast.success("Browser notifications enabled while the app is open");
+      return;
+    }
+    try {
+      const permission = await Notification.requestPermission();
+      if (permission === "granted") {
+        saveNotificationPreference(true);
+        toast.success("Browser notifications enabled while the app is open");
+      } else {
+        saveNotificationPreference(false);
+        toast.error(
+          permission === "denied"
+            ? "Permission was denied. Reminders remain in the app."
+            : "Permission was not granted. Reminders remain in the app."
+        );
+      }
+    } catch {
+      saveNotificationPreference(false);
+      toast.error(
+        "The browser could not request notification permission. Reminders remain in the app."
+      );
+    }
+  }
+
+  function testBrowserNotification() {
+    if (!notificationApiAvailable || !secureContext) {
+      toast.error(
+        "Browser notifications are unavailable here. Reminders remain in the app."
+      );
+      return;
+    }
+    if (
+      Notification.permission !== "granted" ||
+      !data.preferences.notifications
+    ) {
+      toast.error("Enable browser notifications before testing them.");
+      return;
+    }
+    try {
+      new Notification("Screenshot Archaeologist test", {
+        body: "Browser alerts work only while the app is open. Due reminders are checked about every 30 seconds.",
+      });
+      toast.success(
+        "Test notification requested. Browser and system settings may still suppress it."
+      );
+    } catch {
+      toast.error(
+        "The browser could not show a notification. Check its site settings; reminders remain available in the app."
+      );
+    }
+  }
+
   function exportData() {
     const blob = new Blob([JSON.stringify(data, null, 2)], {
       type: "application/json",
@@ -286,7 +522,7 @@ export function Settings() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `snapback-memories-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `screenshot-archaeologist-memories-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success("Your memories have been exported");
@@ -375,6 +611,82 @@ export function Settings() {
               </div>
             </label>
           ))}
+        </div>
+      </section>
+      <section className="settings-card">
+        <h2>Browser notifications</h2>
+        <p>
+          Optional browser alerts work only while Screenshot Archaeologist is
+          open. The app checks for due reminders about every 30 seconds. If
+          notifications are unsupported or permission is denied, reminders
+          remain available in-app. There are no push or email alerts, and
+          nothing is delivered while the browser is closed.
+        </p>
+        {!notificationApiAvailable && (
+          <p className="muted small">
+            This browser does not support notifications; use the in-app
+            reminders list.
+          </p>
+        )}
+        {notificationApiAvailable && !secureContext && (
+          <p className="muted small">
+            Notifications require a secure connection. Reminders remain
+            available in-app.
+          </p>
+        )}
+        {notificationApiAvailable &&
+          secureContext &&
+          notificationPermission === "denied" && (
+            <p className="muted small">
+              Permission is denied in browser settings. Change it there to
+              enable optional alerts; reminders remain in-app.
+            </p>
+          )}
+        {notificationApiAvailable &&
+          secureContext &&
+          notificationPermission === "default" && (
+            <p className="muted small">
+              Permission has not been requested. Clicking Enable will ask your
+              browser; no prompt appears automatically.
+            </p>
+          )}
+        {notificationApiAvailable &&
+          secureContext &&
+          notificationPermission === "granted" && (
+            <p className="muted small">
+              Browser permission is granted. The optional reminder alerts are{" "}
+              {notificationsEnabled ? "enabled" : "currently disabled"}.
+            </p>
+          )}
+        <div className="settings-buttons">
+          {notificationApiAvailable &&
+            secureContext &&
+            (notificationsEnabled ? (
+              <button
+                className="button secondary"
+                onClick={() => {
+                  saveNotificationPreference(false);
+                  toast.success("Browser notifications disabled");
+                }}
+              >
+                Disable browser notifications
+              </button>
+            ) : (
+              <button
+                className="button primary"
+                onClick={enableBrowserNotifications}
+                disabled={notificationPermission === "denied"}
+              >
+                Enable browser notifications
+              </button>
+            ))}
+          <button
+            className="button secondary"
+            onClick={testBrowserNotification}
+            disabled={!notificationsEnabled}
+          >
+            Test notification
+          </button>
         </div>
       </section>
       <section className="settings-card">

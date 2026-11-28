@@ -1,49 +1,109 @@
 import type { Memory } from "./types";
 export function daysAgo(iso: string, now = Date.now()) {
-  return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 86400000));
+  const delta = now - new Date(iso).getTime();
+  return Number.isFinite(delta) ? Math.max(0, Math.floor(delta / 86400000)) : 0;
 }
 export function isForgotten(m: Memory, now = Date.now()) {
   return (
     !m.completed &&
+    m.planStatus !== "completed" &&
+    m.planStatus !== "dismissed" &&
     !m.kept &&
     daysAgo(m.lastViewed, now) >= 7 &&
     (!m.snoozedUntil || new Date(m.snoozedUntil).getTime() <= now)
   );
 }
 const stopwords = new Set(
-  "find show me the a an i saved wanted want to visit buy about screenshots screenshot poster of for with all my some please that it happening".split(
+  "find show me the a an i saved wanted want to visit buy about screenshots screenshot poster of for with all my some please that it happening next this where is was were did do never last month months week weeks year years saved plan plans unfinished completed".split(
     " "
   )
 );
 const synonyms: Record<string, string[]> = {
-  internship: ["internship", "intern", "career"],
-  job: ["career", "job", "internship"],
-  jobs: ["career", "job", "internship"],
-  cafe: ["cafe", "coffee"],
-  products: ["shopping", "product", "headphones"],
-  product: ["shopping", "product"],
-  courses: ["course", "education"],
-  course: ["course", "education"],
+  internship: ["internship", "intern"],
+  internships: ["internships", "internship", "intern"],
+  job: ["career", "job", "internship", "opportunity"],
+  jobs: ["career", "job", "internship", "opportunity"],
+  opportunity: ["opportunity", "internship", "job", "career"],
+  cafe: ["cafe", "café", "coffee shop"],
+  products: ["shopping", "product", "headphones", "laptop"],
+  product: ["shopping", "product", "headphones", "laptop"],
+  laptop: ["laptop", "notebook computer"],
+  scholarship: ["scholarship", "scholarships"],
+  deadlines: ["deadline", "due date", "applications close", "deadline"],
+  deadline: ["deadline", "due date", "applications close", "deadline"],
+  courses: ["course", "education", "python"],
+  course: ["course", "education", "python"],
   events: ["events", "event", "hackathon"],
   event: ["events", "event", "hackathon"],
   work: ["career", "remote", "work"],
   learning: ["education", "course", "python"],
-  trip: ["travel", "cabin"],
-  coffee: ["coffee", "cafe"],
+  trip: ["travel", "cabin", "travel plan"],
+  travel: ["travel", "cabin", "trip"],
+  ideas: ["idea", "ideas"],
+  documents: ["document", "documents", "pdf"],
 };
-export function searchMemories(memories: Memory[], query: string): Memory[] {
+function calendarBounds(kind: "month" | "week" | "year", offset = -1) {
+  const end = new Date();
+  end.setHours(23, 59, 59, 999);
+  if (kind === "month") {
+    const start = new Date(end.getFullYear(), end.getMonth() + offset, 1);
+    const finish = new Date(end.getFullYear(), end.getMonth() + offset + 1, 1);
+    finish.setMilliseconds(-1);
+    return [start.getTime(), finish.getTime()];
+  }
+  if (kind === "week") {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - ((start.getDay() + 6) % 7) + offset * 7);
+    const finish = new Date(start);
+    finish.setDate(finish.getDate() + 7);
+    return [start.getTime(), finish.getTime() - 1];
+  }
+  const start = new Date(end.getFullYear() + offset, 0, 1);
+  const finish = new Date(end.getFullYear() + offset + 1, 0, 1);
+  finish.setMilliseconds(-1);
+  return [start.getTime(), finish.getTime()];
+}
+function matchesPeriod(m: Memory, normalized: string) {
+  if (normalized.includes("last month")) {
+    const [a, b] = calendarBounds("month", -1);
+    const d = new Date(m.savedAt).getTime();
+    return d >= a && d <= b;
+  }
+  if (normalized.includes("this month")) {
+    const [a, b] = calendarBounds("month", 0);
+    const d = new Date(m.savedAt).getTime();
+    return d >= a && d <= b;
+  }
+  if (normalized.includes("last week")) {
+    const [a, b] = calendarBounds("week", -1);
+    const d = new Date(m.savedAt).getTime();
+    return d >= a && d <= b;
+  }
+  if (normalized.includes("this week")) {
+    const [a, b] = calendarBounds("week", 0);
+    const d = new Date(m.savedAt).getTime();
+    return d >= a && d <= b;
+  }
+  if (normalized.includes("last year")) {
+    const [a, b] = calendarBounds("year", -1);
+    const d = new Date(m.savedAt).getTime();
+    return d >= a && d <= b;
+  }
+  return true;
+}
+export function searchMemories(memories: Memory[], query: string) {
   if (!query.trim()) return memories;
   const normalized = query.toLowerCase().replace(/[^a-z0-9\s]/g, " ");
-  const nextWeek = normalized.includes("next week");
-  const thisWeek = normalized.includes("this week");
-  const tokens = normalized
-    .split(/\s+/)
-    .filter(
-      t =>
-        t &&
-        !stopwords.has(t) &&
-        !((nextWeek || thisWeek) && ["next", "this", "week"].includes(t))
-    );
+  const unfinished =
+    /never completed|not completed|unfinished|unfinished plan/.test(normalized);
+  const lastMonth = /last month|this month|last week|this week|last year/.test(
+    normalized
+  );
+  const tokens = normalized.split(/\s+/).filter(t => t && !stopwords.has(t));
+  const anchors = tokens.filter(token =>
+    ["cafe", "laptop", "scholarship", "internship", "travel"].includes(token)
+  );
   return memories
     .map(m => {
       const text = [
@@ -53,7 +113,11 @@ export function searchMemories(memories: Memory[], query: string): Memory[] {
         m.extractedText,
         m.reason,
         m.action,
-        ...m.details,
+        m.notes || "",
+        m.storyTitle || "",
+        m.storyRelation || "",
+        ...(m.details || []),
+        ...(m.links || []),
       ]
         .join(" ")
         .toLowerCase();
@@ -62,21 +126,110 @@ export function searchMemories(memories: Memory[], query: string): Memory[] {
           s + ((synonyms[t] || [t]).some(word => text.includes(word)) ? 1 : 0),
         0
       );
-      const delta = m.deadline
-        ? (new Date(m.deadline).getTime() - Date.now()) / 86400000
-        : null;
-      const datesMatch =
-        (!nextWeek && !thisWeek) ||
-        (delta !== null && delta >= 0 && delta <= (nextWeek ? 14 : 7));
+      const anchorsMatch = anchors.every(token =>
+        (synonyms[token] || [token]).some(word => text.includes(word))
+      );
+      const deadlineText =
+        normalized.includes("next week") ||
+        normalized.includes("happening next");
+      const due = m.deadline ? new Date(m.deadline).getTime() : null;
+      const [nextWeekStart, nextWeekEnd] = calendarBounds("week", 1);
+      const deadlineMatches =
+        !deadlineText ||
+        (due !== null && due >= nextWeekStart && due <= nextWeekEnd);
+      const unfinishedMatches =
+        !unfinished ||
+        (m.planConfirmed === true &&
+          ["not-started", "in-progress"].includes(
+            m.planStatus || "unreviewed"
+          ) &&
+          !m.completed);
+      const periodMatches = !lastMonth || matchesPeriod(m, normalized);
+      const enough =
+        tokens.length === 0 ||
+        score >= Math.max(1, Math.ceil(tokens.length * 0.6));
       return {
         m,
         score,
-        match: datesMatch && (tokens.length === 0 || score === tokens.length),
+        match:
+          anchorsMatch &&
+          deadlineMatches &&
+          unfinishedMatches &&
+          periodMatches &&
+          enough,
       };
     })
     .filter(x => x.match)
     .sort((a, b) => b.score - a.score)
     .map(x => x.m);
+}
+export function suggestedRelated(
+  memory: Memory,
+  memories: Memory[],
+  limit = 4
+) {
+  const ignored = new Set([
+    ...(memory.relatedIds || []),
+    ...(memory.dismissedRelatedIds || []),
+    memory.id,
+  ]);
+  const words = (m: Memory) =>
+    new Set(
+      [m.title, m.summary, m.extractedText, m.reason, ...m.details, m.action]
+        .join(" ")
+        .toLowerCase()
+        .match(/[a-z0-9]{4,}/g) || []
+    );
+  const source = words(memory);
+  return memories
+    .filter(
+      m =>
+        !ignored.has(m.id) &&
+        !m.relatedIds?.includes(memory.id) &&
+        !m.dismissedRelatedIds?.includes(memory.id)
+    )
+    .map(m => {
+      const terms = [...words(m)].filter(w => source.has(w));
+      const sameStory = Boolean(memory.storyId && memory.storyId === m.storyId);
+      return { memory: m, score: (sameStory ? 100 : 0) + terms.length, terms };
+    })
+    .filter(x => x.score >= 3)
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        new Date(a.memory.savedAt).getTime() -
+          new Date(b.memory.savedAt).getTime()
+    )
+    .slice(0, limit)
+    .map(x => ({
+      ...x,
+      why: x.terms.length
+        ? `Both screenshots mention ${x.terms.slice(0, 3).join(", ")}.`
+        : "Part of the same saved opportunity.",
+    }));
+}
+export function extractSafeLinks(text: string) {
+  const candidates =
+    text.match(/(?:https?:\/\/|www\.)[^\s<>{}\[\]"')]+/gi) || [];
+  return [
+    ...new Set(
+      candidates
+        .map(v => v.replace(/[.,;!?]+$/, ""))
+        .map(v => {
+          try {
+            const url = new URL(v.startsWith("www.") ? "https://" + v : v);
+            return ["http:", "https:"].includes(url.protocol) &&
+              !url.username &&
+              !url.password
+              ? url.toString()
+              : null;
+          } catch {
+            return null;
+          }
+        })
+        .filter((x): x is string => Boolean(x))
+    ),
+  ].slice(0, 20);
 }
 export function dateLabel(iso: string, includeTime = false) {
   return new Date(iso).toLocaleDateString(undefined, {

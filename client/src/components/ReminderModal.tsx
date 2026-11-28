@@ -59,6 +59,7 @@ export function ReminderModal({
       title: title.trim(),
       due: d.toISOString(),
       completed: draft.reminder?.completed || false,
+      dismissed: draft.reminder?.dismissed ?? false,
       createdAt: draft.reminder?.createdAt || new Date().toISOString(),
     });
     toast.success(
@@ -111,8 +112,10 @@ export function ReminderModal({
           />
         </label>
         <p className="muted small">
-          Local time · Reminders appear in the app; no background email or push
-          alerts.
+          Local time · Optional browser alerts work only while this app is open;
+          it checks about every 30 seconds. If unsupported or denied, reminders
+          stay in-app. No push or email, and nothing is delivered while the
+          browser is closed.
         </p>
         {draft.memory && !draft.reminder && (
           <label className="check-label">

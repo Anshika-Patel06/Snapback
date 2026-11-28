@@ -29,6 +29,14 @@ import {
 } from "@/lib/memory-utils";
 import { dateOffset } from "@/lib/demo";
 import type { PageActions } from "./Dashboard";
+function localDateKey(iso: string) {
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime())) return "";
+  const year = date.getFullYear().toString().padStart(4, "0");
+  const month = (date.getMonth() + 1).toString().padStart(2, "0");
+  const day = date.getDate().toString().padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 export default function Library({
   mode = "library",
   onUpload,
@@ -45,35 +53,54 @@ export default function Library({
   const [query, setQuery] = useState(p.get("q") || "");
   const [category, setCategory] = useState(p.get("category") || "All");
   const [filter, setFilter] = useState(p.get("filter") || "all");
-  const [sort, setSort] = useState("newest");
+  const [savedFrom, setSavedFrom] = useState(p.get("savedFrom") || "");
+  const [savedTo, setSavedTo] = useState(p.get("savedTo") || "");
+  const [sort, setSort] = useState(mode === "search" ? "relevance" : "newest");
   const [view, setView] = useState<"grid" | "list">("grid");
   useEffect(() => {
     const p = new URLSearchParams(params);
     setQuery(p.get("q") || "");
     setCategory(p.get("category") || "All");
     setFilter(p.get("filter") || "all");
+    setSavedFrom(p.get("savedFrom") || "");
+    setSavedTo(p.get("savedTo") || "");
   }, [params]);
   const source =
     mode === "forgotten"
       ? data.memories.filter(m => isForgotten(m))
       : data.memories;
-  const found = searchMemories(source, query).filter(
-    m =>
+  const found = [...searchMemories(source, query)].filter(m => {
+    const status = m.planStatus || (m.completed ? "completed" : "unreviewed");
+    const confirmedActive =
+      m.planConfirmed === true &&
+      (status === "not-started" || status === "in-progress") &&
+      !m.completed;
+    const savedDate = localDateKey(m.savedAt);
+    const inSavedRange =
+      Boolean(savedDate) &&
+      (!savedFrom || savedDate >= savedFrom) &&
+      (!savedTo || savedDate <= savedTo);
+    return (
       (category === "All" || m.category === category) &&
+      inSavedRange &&
       (filter === "all" ||
-        (filter === "action" && !m.completed) ||
-        (filter === "completed" && m.completed) ||
+        (filter === "action" && confirmedActive) ||
+        (filter === "unreviewed" && status === "unreviewed") ||
+        (filter === "completed" && status === "completed") ||
         (filter === "deadlines" &&
-          !m.completed &&
+          confirmedActive &&
           m.deadline &&
           new Date(m.deadline).getTime() >= Date.now()))
-  );
+    );
+  });
   found.sort((a, b) =>
-    sort === "oldest"
-      ? new Date(a.savedAt).getTime() - new Date(b.savedAt).getTime()
-      : sort === "title"
-        ? a.title.localeCompare(b.title)
-        : new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime()
+    sort === "relevance"
+      ? 0
+      : sort === "oldest"
+        ? new Date(a.savedAt).getTime() - new Date(b.savedAt).getTime()
+        : sort === "title"
+          ? a.title.localeCompare(b.title)
+          : new Date(b.savedAt).getTime() - new Date(a.savedAt).getTime()
   );
   function keep(m: Memory) {
     patchMemory(m.id, { kept: true, lastViewed: new Date().toISOString() });
@@ -87,7 +114,7 @@ export default function Library({
         <div>
           <div className="eyebrow">
             {mode === "forgotten"
-              ? "A GOOD IDEA DESERVES A SECOND CHANCE."
+              ? "AGE IS A CUE TO REVIEW—NOT AN ASSUMPTION."
               : mode === "search"
                 ? "FIND THE THOUGHT. NOT JUST THE FILE."
                 : "YOUR CAMERA ROLL, WITH A LITTLE CONTEXT."}
@@ -102,7 +129,7 @@ export default function Library({
           </h1>
           <p>
             {mode === "forgotten"
-              ? "You saved them for a reason. Let’s find it again."
+              ? "Age is a cue for review—not proof that you meant to act. Decide what still matters to you."
               : mode === "search"
                 ? "Describe what you remember. We’ll find the screenshot."
                 : "Every saved moment, and the reason behind it."}
@@ -119,12 +146,11 @@ export default function Library({
             <History size={26} />
           </span>
           <div>
-            <strong>
-              {source.length} memories are ready for a second look.
-            </strong>
+            <strong>{source.length} memories are candidates for review.</strong>
             <p>
-              Saved at least 7 days ago, not recently viewed, and not completed
-              or kept.
+              Age helps surface saved screenshots; it does not assume they are
+              plans. These were saved at least 7 days ago, have not been viewed
+              recently, and are not completed, dismissed, or kept.
             </p>
           </div>
           <Sparkles size={24} />
@@ -139,7 +165,7 @@ export default function Library({
           onChange={e => setQuery(e.target.value)}
           placeholder={
             mode === "search"
-              ? "“Find the internship poster I saved”"
+              ? "“Find the internship I saved last month”"
               : "Search your memories…"
           }
           aria-label="Search screenshot memories"
@@ -156,7 +182,7 @@ export default function Library({
         {mode === "search" && (
           <span className="search-mode">
             <Sparkles size={13} />
-            Smart text search
+            Keywords + synonyms
           </span>
         )}
       </div>
@@ -164,11 +190,11 @@ export default function Library({
         <>
           <div className="search-examples">
             {[
-              "Find the internship poster I saved",
+              "Find the internship I saved last month",
               "Show me the cafe I wanted to visit",
-              "Find screenshots about Python courses",
-              "Show products I wanted to buy",
-              "Find the event happening next week",
+              "Find the scholarship deadline",
+              "Where is the laptop I wanted to buy?",
+              "Find the travel plan I never completed",
             ].map(q => (
               <button key={q} onClick={() => setQuery(q)}>
                 {q}
@@ -177,8 +203,8 @@ export default function Library({
             ))}
           </div>
           <p className="search-explainer">
-            Search matches titles, categories, extracted text, and memory
-            descriptions using keywords and synonyms—not semantic AI.
+            Search uses practical keywords and synonyms across titles,
+            categories, extracted text, and descriptions—not semantic AI.
           </p>
         </>
       )}
@@ -186,7 +212,8 @@ export default function Library({
         <div className="filter-tabs">
           {[
             ["all", "All memories"],
-            ["action", "Needs action"],
+            ["action", "Confirmed plans"],
+            ["unreviewed", "Needs review"],
             ["completed", "Completed"],
           ].map(([f, label]) => (
             <button
@@ -199,6 +226,26 @@ export default function Library({
           ))}
         </div>
         <div className="toolbar-controls">
+          <div className="saved-date-filters">
+            <label>
+              <span>Saved from</span>
+              <input
+                type="date"
+                aria-label="Saved from date"
+                value={savedFrom}
+                onChange={event => setSavedFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Saved to</span>
+              <input
+                type="date"
+                aria-label="Saved to date"
+                value={savedTo}
+                onChange={event => setSavedTo(event.target.value)}
+              />
+            </label>
+          </div>
           <select
             aria-label="Filter category"
             value={category}
@@ -214,6 +261,7 @@ export default function Library({
             value={sort}
             onChange={e => setSort(e.target.value)}
           >
+            <option value="relevance">Best text matches</option>
             <option value="newest">Newest first</option>
             <option value="oldest">Oldest first</option>
             <option value="title">Title A–Z</option>
@@ -244,6 +292,8 @@ export default function Library({
             ? ` in ${category}`
             : ""}
         {filter === "deadlines" && " with upcoming deadlines"}
+        {(savedFrom || savedTo) &&
+          ` · saved ${savedFrom || "any date"} to ${savedTo || "any date"}`}
       </div>
       {found.length === 0 ? (
         <div className="empty-state large">
@@ -256,7 +306,7 @@ export default function Library({
           </span>
           <h3>
             {mode === "forgotten"
-              ? "Nothing forgotten. A little peace of mind."
+              ? "No memories currently need another look."
               : query
                 ? "That memory is playing hide-and-seek."
                 : "A fresh start for your memories."}
@@ -265,20 +315,32 @@ export default function Library({
             {query
               ? "Try a company, place, product, or shorter phrase."
               : mode === "forgotten"
-                ? "Memories needing another look will appear here after 7 days."
+                ? "Older saved screenshots can appear here as candidates for your review."
                 : "Upload a screenshot or try a different filter."}
           </p>
           <button
             className="button secondary"
             onClick={() => {
-              if (query || category !== "All" || filter !== "all") {
+              if (
+                query ||
+                category !== "All" ||
+                filter !== "all" ||
+                savedFrom ||
+                savedTo
+              ) {
                 setQuery("");
                 setCategory("All");
                 setFilter("all");
+                setSavedFrom("");
+                setSavedTo("");
               } else onUpload();
             }}
           >
-            {query || category !== "All" || filter !== "all"
+            {query ||
+            category !== "All" ||
+            filter !== "all" ||
+            savedFrom ||
+            savedTo
               ? "Clear filters"
               : "Upload screenshot"}
           </button>
@@ -296,8 +358,8 @@ export default function Library({
                   {m.title}
                 </button>
                 <p className="rescue-question">
-                  You saved this {daysAgo(m.savedAt)} days ago. Do you still
-                  want to do something with it?
+                  Saved {daysAgo(m.savedAt)} days ago. Does this still matter to
+                  you?
                 </p>
                 <div className="rescue-reason">
                   <Sparkles size={14} />
@@ -332,12 +394,29 @@ export default function Library({
                 <div className="rescue-secondary">
                   <button
                     onClick={() => {
-                      patchMemory(m.id, { completed: true });
-                      toast.success("Memory marked as completed");
+                      patchMemory(m.id, {
+                        planStatus: "completed",
+                        planConfirmed: true,
+                        completed: true,
+                      });
+                      toast.success("Plan marked as completed");
                     }}
                   >
                     <CheckCircle2 size={13} />
-                    Complete
+                    Complete plan
+                  </button>
+                  <button
+                    onClick={() => {
+                      patchMemory(m.id, {
+                        planStatus: "dismissed",
+                        planConfirmed: true,
+                        completed: false,
+                      });
+                      toast.success("Dismissed as a plan");
+                    }}
+                  >
+                    <X size={13} />
+                    Dismiss as a plan
                   </button>
                   <button onClick={() => keep(m)}>
                     <Bookmark size={13} />

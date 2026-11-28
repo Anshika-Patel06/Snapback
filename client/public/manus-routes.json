@@ -1,0 +1,1 @@
+{"routes":[{"path":"/","title":"Dashboard"},{"path":"/memories","title":"All Screenshots"},{"path":"/reminders","title":"Smart Reminders"},{"path":"/forgotten","title":"Forgotten Memories"},{"path":"/categories","title":"Categories"},{"path":"/search","title":"Search Memories"},{"path":"/settings","title":"Settings"}]}

@@ -1,0 +1,169 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { toast } from "sonner";
+import { makeDemoData } from "@/lib/demo";
+import type { AppData, Memory, Reminder } from "@/lib/types";
+
+function database(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("snapback-ai", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("app");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+export async function loadData(): Promise<AppData | undefined> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("app", "readonly");
+    const req = tx.objectStore("app").get("state");
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => db.close();
+  });
+}
+export async function saveData(data: AppData): Promise<void> {
+  const db = await database();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("app", "readwrite");
+    tx.objectStore("app").put(data, "state");
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+type Store = {
+  data: AppData;
+  ready: boolean;
+  saving: boolean;
+  storageError: boolean;
+  update: (fn: (data: AppData) => AppData) => void;
+  patchMemory: (id: string, patch: Partial<Memory>) => void;
+  removeMemory: (id: string) => void;
+  addMemories: (items: Memory[]) => void;
+  saveReminder: (reminder: Reminder) => void;
+  removeReminder: (id: string) => void;
+  reset: () => void;
+};
+const Context = createContext<Store | null>(null);
+export function MemoryProvider({ children }: { children: ReactNode }) {
+  const [data, setData] = useState<AppData>(() => makeDemoData());
+  const [ready, setReady] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [storageError, setStorageError] = useState(false);
+  const current = useRef(data);
+  const queue = useRef(Promise.resolve());
+  useEffect(() => {
+    let cancelled = false;
+    loadData()
+      .then(stored => {
+        if (cancelled) return;
+        if (
+          stored?.version === 1 &&
+          Array.isArray(stored.memories) &&
+          Array.isArray(stored.reminders)
+        ) {
+          current.current = stored;
+          setData(stored);
+        } else {
+          saveData(current.current).catch(() => setStorageError(true));
+        }
+      })
+      .catch(() => {
+        setStorageError(true);
+        toast.error(
+          "Browser storage is unavailable. Changes will only last for this session."
+        );
+      })
+      .finally(() => {
+        if (!cancelled) setReady(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  function update(fn: (data: AppData) => AppData) {
+    const next = fn(current.current);
+    current.current = next;
+    setData(next);
+    setSaving(true);
+    queue.current = queue.current
+      .then(() => saveData(next))
+      .then(() => setStorageError(false))
+      .catch(() => {
+        setStorageError(true);
+        toast.error(
+          "Could not save to this browser. Storage may be full. Export your memories in Settings."
+        );
+      })
+      .finally(() => setSaving(false));
+  }
+  function patchMemory(id: string, patch: Partial<Memory>) {
+    update(d => ({
+      ...d,
+      memories: d.memories.map(m => (m.id === id ? { ...m, ...patch } : m)),
+    }));
+  }
+  function removeMemory(id: string) {
+    update(d => ({
+      ...d,
+      memories: d.memories.filter(m => m.id !== id),
+      reminders: d.reminders.filter(r => r.memoryId !== id),
+    }));
+    toast.success("Screenshot and its reminders deleted");
+  }
+  function addMemories(items: Memory[]) {
+    update(d => ({ ...d, memories: [...items, ...d.memories] }));
+  }
+  function saveReminder(reminder: Reminder) {
+    update(d => ({
+      ...d,
+      reminders: d.reminders.some(r => r.id === reminder.id)
+        ? d.reminders.map(r => (r.id === reminder.id ? reminder : r))
+        : [...d.reminders, reminder],
+    }));
+  }
+  function removeReminder(id: string) {
+    update(d => ({ ...d, reminders: d.reminders.filter(r => r.id !== id) }));
+    toast.success("Reminder deleted");
+  }
+  return (
+    <Context.Provider
+      value={{
+        data,
+        ready,
+        saving,
+        storageError,
+        update,
+        patchMemory,
+        removeMemory,
+        addMemories,
+        saveReminder,
+        removeReminder,
+        reset: () => update(() => makeDemoData()),
+      }}
+    >
+      {children}
+    </Context.Provider>
+  );
+}
+export function useMemories() {
+  const ctx = useContext(Context);
+  if (!ctx) throw new Error("MemoryProvider is missing");
+  return ctx;
+}

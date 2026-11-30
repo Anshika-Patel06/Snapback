@@ -20,6 +20,8 @@ export type PlanStatus =
   | "dismissed";
 export type Memory = {
   id: string;
+  contentHash?: string;
+  analysisHash?: string;
   title: string;
   summary: string;
   category: Category;

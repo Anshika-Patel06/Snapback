@@ -12,6 +12,7 @@ import {
   Unlink,
   X,
   Clock3,
+  Share2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppModal } from "./AppModal";
@@ -191,6 +192,29 @@ export function MemoryModal({
       return;
     }
     onRemind({ ...memory, action, deadline: date?.toISOString() || null });
+  }
+  async function share() {
+    const url = safeLinks[0] || window.location.href;
+    const text = `${memory.title}\n\n${memory.summary}\n\nNext step: ${memory.action}`;
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: memory.title, text, url });
+        toast.success("Memory shared");
+      } else if (navigator.clipboard) {
+        await navigator.clipboard.writeText(`${text}\n${url}`);
+        toast.success("Memory details copied to your clipboard");
+      } else {
+        throw new Error("Sharing is unavailable in this browser.");
+      }
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      toast.error("Could not share this memory", {
+        description:
+          error instanceof Error
+            ? error.message
+            : "Try copying the saved link from the memory.",
+      });
+    }
   }
   return (
     <AppModal
@@ -494,6 +518,10 @@ export function MemoryModal({
             <button className="button primary" onClick={remind}>
               <BellPlus size={16} />
               Create linked reminder
+            </button>
+            <button className="button secondary" onClick={() => void share()}>
+              <Share2 size={16} />
+              Share details
             </button>
             {editing && (
               <button className="button secondary" onClick={save}>

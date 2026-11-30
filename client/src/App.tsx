@@ -482,9 +482,9 @@ function AppShell() {
               <div>
                 <h3>Capture the moment</h3>
                 <p>
-                  Upload up to five screenshots. OCR reads English text locally;
-                  AI organizes the text. Demo mode creates labeled examples
-                  instead.
+                  Upload up to twenty screenshots. OCR reads English text locally;
+                  duplicates are skipped and repeat analyses can be reused. Demo
+                  mode creates labeled examples instead.
                 </p>
               </div>
             </section>
@@ -517,8 +517,8 @@ function AppShell() {
                 <h3>Find it when you need it</h3>
                 <p>
                   Search by keywords, synonyms, and saved-date phrases—not
-                  semantic AI. Your workspace is stored in this browser—export
-                  it from Settings before clearing browser data.
+                  semantic AI. Share memory details when your browser supports it,
+                  and export or restore your browser-local workspace in Settings.
                 </p>
               </div>
             </section>

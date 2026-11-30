@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
 import {
   Bell,
@@ -25,9 +25,10 @@ import {
   BellOff,
   FileText,
   Lightbulb,
+  FileUp,
 } from "lucide-react";
 import { toast } from "sonner";
-import { useMemories } from "@/contexts/MemoryContext";
+import { parseImportedData, useMemories } from "@/contexts/MemoryContext";
 import { dateLabel } from "@/lib/memory-utils";
 import {
   categories,
@@ -396,11 +397,12 @@ export function Categories() {
   );
 }
 export function Settings() {
-  const { data, update, reset, storageError } = useMemories();
+  const { data, update, reset, importData, storageError } = useMemories();
   const [name, setName] = useState(data.preferences.name);
   const [confirmation, setConfirmation] = useState<"reset" | "clear" | null>(
     null
   );
+  const importInput = useRef<HTMLInputElement>(null);
   const notificationApiAvailable =
     typeof window !== "undefined" && "Notification" in window;
   const secureContext = typeof window !== "undefined" && window.isSecureContext;
@@ -526,6 +528,27 @@ export function Settings() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     toast.success("Your memories have been exported");
+  }
+  async function restoreData(file: File) {
+    try {
+      if (file.size > 50 * 1024 * 1024)
+        throw new Error("Backups must be smaller than 50 MB.");
+      const parsed = parseImportedData(JSON.parse(await file.text()));
+      if (
+        !window.confirm(
+          `Replace this browser workspace with ${parsed.memories.length} screenshots and ${parsed.reminders.length} reminders? Export your current memories first if you want to keep them.`
+        )
+      )
+        return;
+      importData(parsed);
+    } catch (error) {
+      toast.error("Could not restore this backup", {
+        description:
+          error instanceof Error ? error.message : "Choose a valid JSON export.",
+      });
+    } finally {
+      if (importInput.current) importInput.current.value = "";
+    }
   }
   return (
     <div className="page-enter settings-page">
@@ -705,6 +728,27 @@ export function Settings() {
           <Download size={16} />
           Export memories
         </button>
+        <input
+          ref={importInput}
+          type="file"
+          accept="application/json,.json"
+          hidden
+          onChange={event => {
+            const file = event.target.files?.[0];
+            if (file) void restoreData(file);
+          }}
+        />
+        <button
+          className="button secondary"
+          onClick={() => importInput.current?.click()}
+        >
+          <FileUp size={16} />
+          Restore backup
+        </button>
+        <p className="muted small">
+          Restore replaces this browser’s workspace after validation. Images stay local;
+          no backup is uploaded to a server.
+        </p>
       </section>
       <section className="settings-card">
         <h2>A fresh demo, anytime</h2>

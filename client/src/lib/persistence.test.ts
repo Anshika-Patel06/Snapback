@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { IDBFactory } from "fake-indexeddb";
-import { loadData, saveData, migrateAppData } from "../contexts/MemoryContext";
+import {
+  loadData,
+  saveData,
+  migrateAppData,
+  parseImportedData,
+} from "../contexts/MemoryContext";
 import { makeDemoData } from "./demo";
 
 beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
@@ -95,5 +100,15 @@ describe("browser-local memory persistence", () => {
     const data = { ...makeDemoData(), memories: [], reminders: [] };
     await saveData(data);
     expect(await loadData()).toEqual(data);
+  });
+  it("validates and migrates a supported JSON backup before replacing workspace data", () => {
+    const data = makeDemoData();
+    const parsed = parseImportedData(JSON.parse(JSON.stringify(data)));
+    expect(parsed.memories).toHaveLength(data.memories.length);
+    expect(parsed.reminders).toHaveLength(data.reminders.length);
+    expect(() => parseImportedData({ version: 1, memories: [], reminders: [] })).toThrow(
+      /supported Screenshot Archaeologist backup/
+    );
+    expect(() => parseImportedData({ version: 2 })).toThrow();
   });
 });

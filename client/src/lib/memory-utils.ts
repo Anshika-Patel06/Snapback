@@ -1,4 +1,42 @@
-import type { Memory } from "./types";
+import type { Analysis, Memory } from "./types";
+
+export async function fingerprint(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  if (globalThis.crypto?.subtle) {
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return Array.from(new Uint8Array(digest))
+      .map(byte => byte.toString(16).padStart(2, "0"))
+      .join("");
+  }
+  let hash = 2166136261;
+  for (const byte of bytes) hash = Math.imul(hash ^ byte, 16777619);
+  return `fallback-${(hash >>> 0).toString(16)}`;
+}
+
+export function findDuplicateMemory(
+  memories: Memory[],
+  contentHash: string,
+  _pendingHashes: string[] = []
+) {
+  return memories.find(memory => memory.contentHash === contentHash);
+}
+
+const ANALYSIS_CACHE = "screenshot-archaeologist-analysis-v1";
+export function readAnalysisCache(hash: string): Analysis | undefined {
+  try {
+    const raw = localStorage.getItem(`${ANALYSIS_CACHE}:${hash}`);
+    return raw ? (JSON.parse(raw) as Analysis) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function writeAnalysisCache(hash: string, analysis: Analysis) {
+  try {
+    localStorage.setItem(`${ANALYSIS_CACHE}:${hash}`, JSON.stringify(analysis));
+  } catch {
+    // A full or restricted cache must never block saving the screenshot.
+  }
+}
 export function daysAgo(iso: string, now = Date.now()) {
   const delta = now - new Date(iso).getTime();
   return Number.isFinite(delta) ? Math.max(0, Math.floor(delta / 86400000)) : 0;

@@ -12,10 +12,15 @@ import { toast } from "sonner";
 import { AppModal } from "./AppModal";
 import { useMemories } from "@/contexts/MemoryContext";
 import { demoAnalysis } from "@/lib/demo";
-import { extractSafeLinks } from "@/lib/memory-utils";
+import {
+  extractSafeLinks,
+  fingerprint,
+  readAnalysisCache,
+  writeAnalysisCache,
+} from "@/lib/memory-utils";
 import type { Analysis, Memory } from "@/lib/types";
 
-type Pending = { id: string; name: string; image: string };
+type Pending = { id: string; name: string; image: string; contentHash: string };
 async function withTimeout<T>(
   promise: Promise<T>,
   milliseconds: number
@@ -88,21 +93,31 @@ export function UploadModal({
   const input = useRef<HTMLInputElement>(null);
   async function accept(files: FileList | File[]) {
     setError("");
-    const available = 5 - pending.length;
+    const available = 20 - pending.length;
     if (available <= 0) {
-      toast.error("Upload up to 5 screenshots at a time.");
+      toast.error("Upload up to 20 screenshots at a time.");
       return;
     }
     const list = Array.from(files).slice(0, available);
     if (files.length > available)
-      toast.info("Only the first 5 screenshots will be added.");
+      toast.info("Only the first 20 screenshots will be added.");
     for (const file of list) {
       try {
         const image = await readImage(file);
+        const contentHash = await fingerprint(image);
+        if (
+          data.memories.some(memory => memory.contentHash === contentHash) ||
+          pending.some(item => item.contentHash === contentHash)
+        ) {
+          toast.info(`${file.name} is already in your memories`, {
+            description: "Duplicate screenshots are skipped before OCR and AI analysis.",
+          });
+          continue;
+        }
         setPending(p =>
-          [...p, { id: crypto.randomUUID(), name: file.name, image }].slice(
+          [...p, { id: crypto.randomUUID(), name: file.name, image, contentHash }].slice(
             0,
-            5
+            20
           )
         );
       } catch (e) {
@@ -117,6 +132,7 @@ export function UploadModal({
     setError("");
     setProgress(0);
     const results: Memory[] = [];
+    const failures: string[] = [];
     let worker:
       | Awaited<ReturnType<(typeof import("tesseract.js"))["createWorker"]>>
       | undefined;
@@ -144,72 +160,81 @@ export function UploadModal({
       }
       for (let i = 0; i < pending.length; i++) {
         const item = pending[i];
-        let analysis: Analysis;
-        if (demo) {
-          setStage(`Creating demo memory ${i + 1} of ${pending.length}…`);
-          await new Promise(r => setTimeout(r, 650));
-          analysis = demoAnalysis(item.name);
-        } else {
-          setStage(`Reading screenshot ${i + 1} of ${pending.length}…`);
-          const recognized = await withTimeout(
-            worker!.recognize(item.image),
-            60000
-          );
-          const text = recognized.data.text.trim();
-          if (text.length < 12)
-            throw new Error(
-              "No clear text was found in this screenshot. Try a sharper image, or select Demo mode for an example."
-            );
-          setStage(`Organizing memory ${i + 1} with AI…`);
-          setProgress(82);
-          const response = await fetch("/api/analyze", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ text, filename: item.name }),
-            signal: AbortSignal.timeout(45000),
-          });
-          const json = await response.json();
-          if (!response.ok || json.error)
-            throw new Error(
-              json.error?.message ||
-                json.message ||
-                "AI analysis is unavailable. Try again or select Demo mode."
-            );
-          analysis = json;
+        try {
+          let analysis: Analysis;
+          let analysisHash: string | undefined;
+          if (demo) {
+            setStage(`Creating demo memory ${i + 1} of ${pending.length}…`);
+            await new Promise(r => setTimeout(r, 450));
+            analysis = demoAnalysis(item.name);
+          } else {
+            setStage(`Reading screenshot ${i + 1} of ${pending.length}…`);
+            const recognized = await withTimeout(worker!.recognize(item.image), 60000);
+            const text = recognized.data.text.trim();
+            if (text.length < 12)
+              throw new Error("No clear text was found. Try a sharper image or Demo mode.");
+            analysisHash = await fingerprint(text.toLowerCase().replace(/\s+/g, " ").trim());
+            const cached = readAnalysisCache(analysisHash);
+            if (cached) {
+              analysis = cached;
+              setStage(`Reusing a previous analysis for ${item.name}…`);
+            } else {
+              setStage(`Organizing memory ${i + 1} with AI…`);
+              setProgress(Math.min(95, Math.round((i / pending.length) * 75) + 20));
+              const response = await fetch("/api/analyze", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ text, filename: item.name }),
+                signal: AbortSignal.timeout(45000),
+              });
+              const json = await response.json();
+              if (!response.ok || json.error)
+                throw new Error(
+                  json.error?.message || json.message || "AI analysis is unavailable. Retry this file."
+                );
+              analysis = json;
+              writeAnalysisCache(analysisHash, analysis);
+            }
+          }
+          const now = new Date().toISOString();
+          const recovered: Memory = {
+            ...analysis,
+            contentHash: item.contentHash,
+            analysisHash,
+            links: extractSafeLinks(analysis.extractedText),
+            notes: "",
+            relatedIds: [],
+            dismissedRelatedIds: [],
+            planStatus: "unreviewed",
+            planConfirmed: false,
+            applied: false,
+            id: crypto.randomUUID(),
+            image: item.image,
+            savedAt: now,
+            lastViewed: now,
+            completed: false,
+            confirmed: false,
+            kept: false,
+          };
+          results.push(recovered);
+          addMemories([recovered]);
+          setPending(p => p.filter(image => image.id !== item.id));
+        } catch (error) {
+          failures.push(`${item.name}: ${error instanceof Error ? error.message : "processing failed"}`);
         }
-        const now = new Date().toISOString();
-        const recovered: Memory = {
-          ...analysis,
-          links: extractSafeLinks(analysis.extractedText),
-          notes: "",
-          relatedIds: [],
-          dismissedRelatedIds: [],
-          planStatus: "unreviewed",
-          planConfirmed: false,
-          applied: false,
-          id: crypto.randomUUID(),
-          image: item.image,
-          savedAt: now,
-          lastViewed: now,
-          completed: false,
-          confirmed: false,
-          kept: false,
-        };
-        results.push(recovered);
-        addMemories([recovered]);
-        setPending(p => p.filter(image => image.id !== item.id));
         setProgress(Math.round(((i + 1) / pending.length) * 100));
       }
-      toast.success(
-        `${results.length} screenshot ${results.length === 1 ? "memory" : "memories"} recovered`,
-        {
-          description: demo
-            ? "Clearly labeled demo results. Review and edit the example information."
-            : "Review the extracted details and confirm your memory suggestions.",
-        }
-      );
-      setPending([]);
-      onClose();
+      if (results.length)
+        toast.success(
+          `${results.length} screenshot ${results.length === 1 ? "memory" : "memories"} recovered`,
+          { description: failures.length ? `${failures.length} file${failures.length === 1 ? "" : "s"} stayed ready for retry.` : demo ? "Clearly labeled demo results. Review and edit the example information." : "Review the extracted details and confirm your memory suggestions." }
+        );
+      if (failures.length) {
+        setError(failures.join("\n"));
+      } else {
+        setPending([]);
+        onClose();
+      }
     } catch (e) {
       const message =
         e instanceof Error ? e.message : "Processing failed. Please retry.";
@@ -268,7 +293,7 @@ export function UploadModal({
         <span>
           or <b>browse files</b> from your device
         </span>
-        <small>PNG, JPG, WebP or GIF · Up to 10 MB each · 5 at a time</small>
+        <small>PNG, JPG, WebP or GIF · Up to 10 MB each · 20 at a time</small>
       </button>
       {pending.length > 0 && (
         <div className="upload-previews">
@@ -322,7 +347,7 @@ export function UploadModal({
           {error}
           <br />
           <span>
-            Your screenshots are still here. Retry or use the Demo mode toggle.
+            Failed files stay here for a safe retry. Duplicate screenshots are skipped.
           </span>
         </div>
       )}

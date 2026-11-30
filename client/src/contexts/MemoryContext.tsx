@@ -61,6 +61,37 @@ export function migrateAppData(data: AppData): AppData {
     })),
   };
 }
+export function parseImportedData(value: unknown): AppData {
+  if (!value || typeof value !== "object")
+    throw new Error("This file is not a workspace export.");
+  const candidate = value as Partial<AppData>;
+  if (
+    candidate.version !== 1 ||
+    !Array.isArray(candidate.memories) ||
+    !Array.isArray(candidate.reminders) ||
+    !candidate.preferences ||
+    typeof candidate.preferences !== "object"
+  )
+    throw new Error("This export is not a supported Screenshot Archaeologist backup.");
+  if (
+    candidate.memories.some(
+      memory =>
+        !memory ||
+        typeof memory !== "object" ||
+        typeof memory.id !== "string" ||
+        typeof memory.image !== "string"
+    )
+  )
+    throw new Error("The backup contains an invalid screenshot record.");
+  if (
+    candidate.reminders.some(
+      reminder =>
+        !reminder || typeof reminder !== "object" || typeof reminder.id !== "string"
+    )
+  )
+    throw new Error("The backup contains an invalid reminder record.");
+  return migrateAppData(candidate as AppData);
+}
 export async function saveData(data: AppData): Promise<void> {
   const db = await database();
   return new Promise((resolve, reject) => {
@@ -91,6 +122,7 @@ type Store = {
   disconnectMemories: (firstId: string, secondId: string) => void;
   removeMemory: (id: string) => void;
   addMemories: (items: Memory[]) => void;
+  importData: (data: AppData) => void;
   saveReminder: (reminder: Reminder) => void;
   removeReminder: (id: string) => void;
   reset: () => void;
@@ -196,6 +228,12 @@ export function MemoryProvider({ children }: { children: ReactNode }) {
   function addMemories(items: Memory[]) {
     update(d => ({ ...d, memories: [...items, ...d.memories] }));
   }
+  function importData(imported: AppData) {
+    update(() => imported);
+    toast.success(
+      `Restored ${imported.memories.length} screenshot${imported.memories.length === 1 ? "" : "s"} and ${imported.reminders.length} reminder${imported.reminders.length === 1 ? "" : "s"}`
+    );
+  }
   function saveReminder(reminder: Reminder) {
     update(d => ({
       ...d,
@@ -221,6 +259,7 @@ export function MemoryProvider({ children }: { children: ReactNode }) {
         disconnectMemories,
         removeMemory,
         addMemories,
+        importData,
         saveReminder,
         removeReminder,
         reset: () => update(() => makeDemoData()),

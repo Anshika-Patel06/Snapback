@@ -7,6 +7,8 @@ import {
   toDateTimeInput,
   extractSafeLinks,
   suggestedRelated,
+  fingerprint,
+  findDuplicateMemory,
 } from "./memory-utils";
 
 describe("archaeological natural-language search", () => {
@@ -148,6 +150,13 @@ describe("forgotten-plan transitions", () => {
   });
 });
 describe("safe links and demo provenance", () => {
+  it("creates stable content fingerprints and finds previously saved duplicates", async () => {
+    const first = await fingerprint("normalized screenshot bytes");
+    expect(await fingerprint("normalized screenshot bytes")).toBe(first);
+    const memory = { ...makeDemoData().memories[0], contentHash: first };
+    expect(findDuplicateMemory([memory], first)?.id).toBe(memory.id);
+    expect(findDuplicateMemory([memory], "different")).toBeUndefined();
+  });
   it("keeps generic-filename demo uploads working when a category has no seeded example", () => {
     expect(demoAnalysis("Screenshot_123.png")).toMatchObject({
       category: "Other",
